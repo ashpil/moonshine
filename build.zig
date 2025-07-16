@@ -25,8 +25,8 @@ pub fn build(b: *std.Build) !void {
         .root_source_file = b.path("src/lib/core/shader_source.zig"),
     });
     const shader_compiler = makeShaderCompiler(b);
-    const hrtsystem_shaders = makeHrtsystemShaders(b, shader_compiler, shader_source);
-    const platform_shaders = makePlatformShaders(b, shader_compiler, shader_source);
+    const hrtsystem_shaders = makeHrtsystemShaders(b, shader_compiler, optimize, shader_source);
+    const platform_shaders = makePlatformShaders(b, shader_compiler, optimize, shader_source);
     const zdxc = makeZdxcModule(b, target);
     const default_engine_options = EngineOptions.fromCli(b);
 
@@ -92,9 +92,9 @@ pub fn build(b: *std.Build) !void {
                 .imports = &[_]std.Build.Module.Import {
                     .{ .name = "vulkan", .module = vulkan },
                     .{ .name = "engine", .module = engine },
-                    .{ .name = "shaders", .module = makeShadersModule(b, shader_compiler, shader_source, &[_]ShaderImport {
-                        ShaderImport { .shader = Shader { .type = .compute, .path = "src/bin/online/input.hlsl", }, .name = "input" },
-                        ShaderImport { .shader = Shader { .type = .compute, .path = "src/bin/online/post_process.hlsl" }, .name = "post_process", },
+                    .{ .name = "shaders", .module = makeShadersModule(b, shader_compiler, optimize, shader_source, &[_]ShaderImport {
+                        ShaderImport { .shader = Shader { .language = .{ .hlsl = .compute }, .path = "src/bin/online/input.hlsl", }, .name = "input" },
+                        ShaderImport { .shader = Shader { .language = .{ .hlsl = .compute }, .path = "src/bin/online/post_process.hlsl" }, .name = "post_process", },
                     }) },
                 },
             }),
@@ -380,7 +380,7 @@ pub const EngineOptions = struct {
     }
 };
 
-fn makeShadersModule(b: *std.Build, shader_compiler: *std.Build.Step.Compile, shader_source: *std.Build.Module, shader_imports: []const ShaderImport) *std.Build.Module {
+fn makeShadersModule(b: *std.Build, shader_compiler: *std.Build.Step.Compile, optimize: std.builtin.Optimize, shader_source: *std.Build.Module, shader_imports: []const ShaderImport) *std.Build.Module {
     var imports = std.array_list.Managed(std.Build.Module.Import).init(b.allocator);
     var contents = std.array_list.Managed(u8).init(b.allocator);
 
@@ -391,7 +391,12 @@ fn makeShadersModule(b: *std.Build, shader_compiler: *std.Build.Step.Compile, sh
     ) catch @panic("OOM");
 
     for (shader_imports) |shader_import| {
-        imports.append(std.Build.Module.Import { .name = shader_import.name, .module = shader_import.shader.compile(b, shader_compiler) }) catch @panic("OOM");
+        imports.append(std.Build.Module.Import { .name = shader_import.name, .module = shader_import.shader.compile(b, shader_compiler, optimize) }) catch @panic("OOM");
+        const compile_cmd: []const []const u8 = switch (shader_import.shader.language) {
+            .hlsl => |shader_type| std.mem.concat(b.allocator, []const u8, &[_][]const []const u8{ &Shader.Hlsl.compileCommand(shader_type), &[1][]const u8{ shader_import.shader.path } }) catch @panic("OOM"),
+            .zig => &.{}, // TODO: zig hot reload, should probably just be done as part of the build system
+        };
+        const compile_cmd_str = if (compile_cmd.len == 0) "" else b.fmt("\"{s}\"", .{ std.mem.join(b.allocator, "\", \"", compile_cmd) catch @panic("OOM") });
         contents.appendSlice(b.fmt(
             \\pub const {0s} = ShaderSource {{
             \\    .name = "{0s}",
@@ -399,11 +404,11 @@ fn makeShadersModule(b: *std.Build, shader_compiler: *std.Build.Step.Compile, sh
             \\        const bytes align(4) = @embedFile("{0s}").*;
             \\        break :blk @ptrCast(&bytes);
             \\    }},
-            \\    .args = &[_][]const u8 {{ "{1s}" }},
+            \\    .args = &[_][]const u8 {{ {1s} }},
             \\}};
             \\
             \\
-        , .{ shader_import.name, std.mem.join(b.allocator, "\", \"", std.mem.concat(b.allocator, []const u8, &[_][]const []const u8{ &shader_import.shader.compileCommand(), &[1][]const u8{ shader_import.shader.path } }) catch @panic("OOM")) catch @panic("OOM") })) catch @panic("OOM");
+        , .{ shader_import.name, compile_cmd_str })) catch @panic("OOM");
     }
 
     imports.append(std.Build.Module.Import { .name = "shader_source", .module = shader_source }) catch @panic("OOM");
@@ -417,23 +422,23 @@ fn makeShadersModule(b: *std.Build, shader_compiler: *std.Build.Step.Compile, sh
     });
 }
 
-fn makeHrtsystemShaders(b: *std.Build, shader_compiler: *std.Build.Step.Compile, shader_source: *std.Build.Module) *std.Build.Module {
-    return makeShadersModule(b, shader_compiler, shader_source, &[_]ShaderImport {
-        ShaderImport { .shader = Shader { .type = .compute, .path = "src/lib/hrtsystem/shaders/render.hlsl" }, .name = "render", },
-        ShaderImport { .shader = Shader { .type = .compute, .path = "src/lib/hrtsystem/shaders/background/equirectangular_to_equal_area.hlsl" }, .name = "equirectangular_to_equal_area", },
-        ShaderImport { .shader = Shader { .type = .compute, .path = "src/lib/hrtsystem/shaders/background/fold.hlsl" }, .name = "background_fold", },
-        ShaderImport { .shader = Shader { .type = .compute, .path = "src/lib/hrtsystem/shaders/local_light/triangle_power.hlsl" }, .name = "triangle_power", },
-        ShaderImport { .shader = Shader { .type = .compute, .path = "src/lib/hrtsystem/shaders/local_light/geometry_power.hlsl" }, .name = "geometry_power", },
-        ShaderImport { .shader = Shader { .type = .compute, .path = "src/lib/hrtsystem/shaders/local_light/instance_power.hlsl" }, .name = "instance_power", },
-        ShaderImport { .shader = Shader { .type = .compute, .path = "src/lib/hrtsystem/shaders/local_light/fold3.hlsl" }, .name = "fold3", },
-        ShaderImport { .shader = Shader { .type = .compute, .path = "src/lib/hrtsystem/shaders/local_light/fold1.hlsl" }, .name = "fold1", },
+fn makeHrtsystemShaders(b: *std.Build, shader_compiler: *std.Build.Step.Compile, optimize: std.builtin.Optimize, shader_source: *std.Build.Module) *std.Build.Module {
+    return makeShadersModule(b, shader_compiler, optimize, shader_source, &[_]ShaderImport {
+        ShaderImport { .shader = Shader { .language = .{ .hlsl = .compute }, .path = "src/lib/hrtsystem/shaders/render.hlsl" }, .name = "render", },
+        ShaderImport { .shader = Shader { .language = .{ .hlsl = .compute }, .path = "src/lib/hrtsystem/shaders/background/equirectangular_to_equal_area.hlsl" }, .name = "equirectangular_to_equal_area", },
+        ShaderImport { .shader = Shader { .language = .{ .hlsl = .compute }, .path = "src/lib/hrtsystem/shaders/background/fold.hlsl" }, .name = "background_fold", },
+        ShaderImport { .shader = Shader { .language = .{ .hlsl = .compute }, .path = "src/lib/hrtsystem/shaders/local_light/triangle_power.hlsl" }, .name = "triangle_power", },
+        ShaderImport { .shader = Shader { .language = .{ .hlsl = .compute }, .path = "src/lib/hrtsystem/shaders/local_light/geometry_power.hlsl" }, .name = "geometry_power", },
+        ShaderImport { .shader = Shader { .language = .{ .hlsl = .compute }, .path = "src/lib/hrtsystem/shaders/local_light/instance_power.hlsl" }, .name = "instance_power", },
+        ShaderImport { .shader = Shader { .language = .{ .hlsl = .compute }, .path = "src/lib/hrtsystem/shaders/local_light/fold3.hlsl" }, .name = "fold3", },
+        ShaderImport { .shader = Shader { .language = .{ .hlsl = .compute }, .path = "src/lib/hrtsystem/shaders/local_light/fold1.hlsl" }, .name = "fold1", },
     });
 }
 
-fn makePlatformShaders(b: *std.Build, shader_compiler: *std.Build.Step.Compile, shader_source: *std.Build.Module) *std.Build.Module {
-    return makeShadersModule(b, shader_compiler, shader_source, &[_]ShaderImport {
-        ShaderImport { .shader = Shader { .type = .vertex, .path = "src/lib/gui/vertex.hlsl" }, .name = "vertex", },
-        ShaderImport { .shader = Shader { .type = .fragment, .path = "src/lib/gui/fragment.hlsl" }, .name = "fragment", },
+fn makePlatformShaders(b: *std.Build, shader_compiler: *std.Build.Step.Compile, optimize: std.builtin.Optimize, shader_source: *std.Build.Module) *std.Build.Module {
+    return makeShadersModule(b, shader_compiler, optimize, shader_source, &[_]ShaderImport {
+        ShaderImport { .shader = Shader { .language = .zig, .path = "src/lib/gui/vertex.zig" }, .name = "vertex", },
+        ShaderImport { .shader = Shader { .language = .zig, .path = "src/lib/gui/fragment.zig" }, .name = "fragment", },
     });
 }
 
@@ -814,54 +819,90 @@ const ShaderImport = struct {
 };
 
 const Shader = struct {
-    const ShaderType = enum {
-        compute,
-        ray_tracing,
-        vertex,
-        fragment,
+    const Hlsl = struct {
+        const ShaderType = enum {
+            compute,
+            ray_tracing,
+            vertex,
+            fragment,
 
-        fn dxcProfile(self: ShaderType) []const u8 {
-            return switch (self) {
-                .compute => "cs_6_7",
-                .ray_tracing => "lib_6_7",
-                .vertex => "vs_6_7",
-                .fragment => "ps_6_7",
-            };
+            fn dxcProfile(self: ShaderType) []const u8 {
+                return switch (self) {
+                    .compute => "cs_6_7",
+                    .ray_tracing => "lib_6_7",
+                    .vertex => "vs_6_7",
+                    .fragment => "ps_6_7",
+                };
+            }
+        };
+
+        const compile_cmd = [_][]const u8 {
+            "-HV", "2021",
+            "-spirv",
+            "-fspv-target-env=vulkan1.3",
+            "-fvk-use-scalar-layout",
+            "-Gis",
+            "-Wall",
+            "-Wshorten-64-to-32",
+            "-Wfloat-conversion",
+            "-Wno-unneeded-internal-declaration", // false positives since we compile entrypoints independently
+            "-Wno-unused-const-variable", // false positives since we compile entrypoints independently
+            "-WX", // treat warnings as errors
+            "-Zi", // include debug info
+        };
+
+        fn compileCommand(shader_type: ShaderType) [compile_cmd.len + 2][]const u8 {
+            return compile_cmd ++ [_][]const u8{ "-T", shader_type.dxcProfile() };
         }
     };
 
-    path: []const u8,
-    type: ShaderType,
-
-    const shader_compile_cmd = [_][]const u8 {
-        "-HV", "2021",
-        "-spirv",
-        "-fspv-target-env=vulkan1.3",
-        "-fvk-use-scalar-layout",
-        "-Gis",
-        "-Wall",
-        "-Wshorten-64-to-32",
-        "-Wfloat-conversion",
-        "-Wno-unneeded-internal-declaration", // false positives since we compile entrypoints independently
-        "-Wno-unused-const-variable", // false positives since we compile entrypoints independently
-        "-WX", // treat warnings as errors
-        "-Zi", // include debug info
+    const SourceLanguage = union(enum) {
+        zig,
+        hlsl: Hlsl.ShaderType,
     };
 
-    fn compileCommand(self: Shader) [shader_compile_cmd.len + 2][]const u8 {
-        return shader_compile_cmd ++ [_][]const u8{ "-T", self.type.dxcProfile() };
-    }
+    language: SourceLanguage,
+    path: []const u8,
 
-    fn compile(self: Shader, b: *std.Build, compiler: *std.Build.Step.Compile) *std.Build.Module {
-        const compile_shader = b.addRunArtifact(compiler);
-        compile_shader.setName(b.fmt("compile {s}", .{ self.path }));
-        const spv_file = compile_shader.addOutputFileArg(b.fmt("{s}.spv", .{ self.path }));
-        _ = compile_shader.addDepFileOutputArg(b.fmt("{s}.d", .{ self.path }));
-        compile_shader.addArgs(&self.compileCommand());
-        compile_shader.addFileArg(b.path(self.path));
+    fn compile(self: Shader, b: *std.Build, compiler: *std.Build.Step.Compile, optimize: std.builtin.Optimize) *std.Build.Module {
+        const input_file_path = b.path(self.path);
+
+        const spv_file_path = switch (self.language) {
+            .zig => blk: {
+                const target = b.resolveTargetQuery(.{
+                    .cpu_arch = .spirv64,
+                    .os_tag = .vulkan,
+                    .cpu_model = .{ .explicit = &std.Target.spirv.cpu.vulkan_v1_2 },
+                    .ofmt = .spirv,
+                });
+
+                const zig_extension = ".zig";
+                const object = b.addObject(.{
+                    .use_llvm = false,
+                    .name = std.fs.path.basename(self.path[0..self.path.len - zig_extension.len]),
+                    .root_module = b.createModule(.{
+                        .root_source_file = input_file_path,
+                        .target = target,
+                        .optimize = optimize,
+                    }),
+                });
+
+                break :blk object.getEmittedBin();
+            },
+            .hlsl => |shader_type| blk: {
+                const compile_shader = b.addRunArtifact(compiler);
+                compile_shader.setName(b.fmt("compile {s}", .{ self.path }));
+                const spv_file = compile_shader.addOutputFileArg(b.fmt("{s}.spv", .{ self.path }));
+                _ = compile_shader.addDepFileOutputArg(b.fmt("{s}.d", .{ self.path }));
+                compile_shader.addArgs(&Hlsl.compileCommand(shader_type));
+                compile_shader.addFileArg(input_file_path);
+
+                break :blk spv_file;
+            },
+        };
 
         return b.createModule(.{
-            .root_source_file = spv_file,
+            .root_source_file = spv_file_path,
         });
     }
 };

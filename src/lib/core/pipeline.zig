@@ -22,7 +22,7 @@ pub fn createShaderModule(vc: *const VulkanContext, shader_source: ShaderSource)
 
     const code = switch (build_options.shader_source_type) {
         .embed => shader_source.code,
-        .load => blk: {
+        .load => if (shader_source.args.len == 0) shader_source.code else blk: { // some shaders only support .embed
             const result = try @import("zdxc").compile.compile(arena.allocator(), .{
                 .args = shader_source.args,
                 .io = threaded_io.io(),
