@@ -19,19 +19,8 @@ jobs:
         sudo apt-get install wayland-protocols libwayland-dev libxkbcommon-dev # Wayland
         sudo apt-get install vulkan-validationlayers mesa-vulkan-drivers # Vulkan
 
-    - name: Install DirectXShaderCompiler
-      run: |
-        curl https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2607/linux_dxc_2026_07_29.x86_x64.tar.gz -L | tar -zx
-        echo "$PWD/linux_dxc_2026_07_29.x86_x64/bin" >> $GITHUB_PATH
-
     - name: Setup Zig
       uses: mlugg/setup-zig@v2
-
-    # Workaround for https://codeberg.org/ziglang/zig/issues/31964
-    - name: Create zig cache tmp dir
-      run: |
-        test "$(zig version)" = "0.16.0"
-        mkdir -p "$(zig env | grep '\.global_cache_dir' | sed 's/.*= "\(.*\)".*/\1/')/tmp"
 
     - name: Type check
       run: zig build check
@@ -49,20 +38,8 @@ jobs:
     - name: Checkout repo
       uses: actions/checkout@v4
 
-    - name: Install DirectXShaderCompiler
-      run: |
-        Invoke-WebRequest -uri "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2607/dxc_2026_07_29.zip" -Method "GET" -OutFile dxc.zip
-        Expand-Archive dxc.zip
-        Add-Content $env:GITHUB_PATH ";.\dxc\bin\x86"
-
     - name: Setup Zig
       uses: mlugg/setup-zig@v2
-
-    # Workaround for https://codeberg.org/ziglang/zig/issues/31964
-    - name: Create zig cache tmp dir
-      run: |
-        if ((zig version) -ne "0.16.0") { exit 1 }
-        New-Item -ItemType Directory -Force -Path "$(((zig env | Select-String 'global_cache_dir') -split '"')[1])\tmp"
 
     - name: Type check
       run: zig build check

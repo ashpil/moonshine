@@ -35,9 +35,10 @@ pub fn append(self: *Self, allocator: std.mem.Allocator, item: anytype) !void {
     const T = @TypeOf(item);
 
     if (comptime @typeInfo(T) == .@"struct") {
-        inline for (@typeInfo(T).@"struct".fields) |field| {
-            if (field.type != void and @typeInfo(field.type) != .int) {
-                try self.append(allocator, @field(item, field.name));
+        const info = @typeInfo(T).@"struct";
+        inline for (info.field_names, info.field_types) |field_name, field_type| {
+            if (field_type != void and @typeInfo(field_type) != .int) {
+                try self.append(allocator, @field(item, field_name));
             }
         }
     } else {

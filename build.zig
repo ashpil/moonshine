@@ -24,7 +24,9 @@ pub fn build(b: *std.Build) !void {
     const shader_source = b.createModule(.{
         .root_source_file = b.path("src/lib/core/shader_source.zig"),
     });
-    const hrtsystem_shaders = makeHrtsystemShaders(b, shader_source);
+    const shader_compiler = makeShaderCompiler(b);
+    const hrtsystem_shaders = makeHrtsystemShaders(b, shader_compiler, shader_source);
+    const zdxc = makeZdxcModule(b, target);
     const default_engine_options = EngineOptions.fromCli(b);
 
     var compiles = std.array_list.Managed(*std.Build.Step.Compile).init(b.allocator);
@@ -36,7 +38,7 @@ pub fn build(b: *std.Build) !void {
         engine_options.window = false;
         engine_options.gui = false;
         engine_options.shader_source_type = .embed;
-        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy);
+        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy, zdxc);
 
         const tests = b.addTest(.{
             .name = "gpu-tests",
@@ -61,7 +63,7 @@ pub fn build(b: *std.Build) !void {
     try compiles.append(blk: {
         var engine_options = default_engine_options;
         engine_options.shader_source_type = .embed;
-        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy);
+        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy, zdxc);
         engine.resolved_target = target;
         engine.optimize = optimize;
 
@@ -77,8 +79,8 @@ pub fn build(b: *std.Build) !void {
     try compiles.append(blk: {
         var engine_options = default_engine_options;
         engine_options.vk_metrics = true;
-        engine_options.shader_source_type = if (target.result.os.tag == .linux) .load else .embed; // hot reload only works on linux atm
-        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy);
+        engine_options.shader_source_type = .load;
+        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy, zdxc);
         const exe = b.addExecutable(.{
             .name = "online",
             .use_llvm = true, // seems to be some compiler bug as of 0.15.1 that prevents online from compiling
@@ -89,7 +91,7 @@ pub fn build(b: *std.Build) !void {
                 .imports = &[_]std.Build.Module.Import {
                     .{ .name = "vulkan", .module = vulkan },
                     .{ .name = "engine", .module = engine },
-                    .{ .name = "shaders", .module = makeShadersModule(b, shader_source, &[_]ShaderImport {
+                    .{ .name = "shaders", .module = makeShadersModule(b, shader_compiler, shader_source, &[_]ShaderImport {
                         ShaderImport { .shader = Shader { .type = .compute, .path = "src/bin/online/input.hlsl", }, .name = "input" },
                         ShaderImport { .shader = Shader { .type = .compute, .path = "src/bin/online/post_process.hlsl" }, .name = "post_process", },
                     }) },
@@ -106,7 +108,7 @@ pub fn build(b: *std.Build) !void {
         engine_options.window = false;
         engine_options.gui = false;
         engine_options.shader_source_type = .embed;
-        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy);
+        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy, zdxc);
         const exe = b.addExecutable(.{
             .name = "offline",
             .use_llvm = true, // native seems way slower and doesn't work with tracy
@@ -130,8 +132,8 @@ pub fn build(b: *std.Build) !void {
         var engine_options = default_engine_options;
         engine_options.window = false;
         engine_options.gui = false;
-        engine_options.shader_source_type = if (target.result.os.tag == .linux) .load else .embed; // hot reload only works on linux atm
-        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy);
+        engine_options.shader_source_type = .load;
+        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy, zdxc);
 
         // once https://github.com/ziglang/zig/issues/9698 lands
         // wont need to make own header
@@ -306,7 +308,7 @@ pub fn build(b: *std.Build) !void {
     for (compiles.items) |exe| {
         if (exe.kind == .lib or exe.kind == .obj) continue;
         const run = b.addRunArtifact(exe);
-        if (b.args) |args| run.addArgs(args);
+        run.addPassthruArgs();
 
         const step_name = b.fmt("run-{s}", .{ exe.name });
         const step_description = b.fmt("Run {s}", .{ exe.name });
@@ -377,9 +379,7 @@ pub const EngineOptions = struct {
     }
 };
 
-fn makeShadersModule(b: *std.Build, shader_source: *std.Build.Module, shader_imports: []const ShaderImport) *std.Build.Module {
-    const stdout_shader_args = [_][]const u8{ "-Fo", "/dev/stdout" }; // TODO: windows
-
+fn makeShadersModule(b: *std.Build, shader_compiler: *std.Build.Step.Compile, shader_source: *std.Build.Module, shader_imports: []const ShaderImport) *std.Build.Module {
     var imports = std.array_list.Managed(std.Build.Module.Import).init(b.allocator);
     var contents = std.array_list.Managed(u8).init(b.allocator);
 
@@ -390,7 +390,7 @@ fn makeShadersModule(b: *std.Build, shader_source: *std.Build.Module, shader_imp
     ) catch @panic("OOM");
 
     for (shader_imports) |shader_import| {
-        imports.append(std.Build.Module.Import { .name = shader_import.name, .module = shader_import.shader.compile(b) }) catch @panic("OOM");
+        imports.append(std.Build.Module.Import { .name = shader_import.name, .module = shader_import.shader.compile(b, shader_compiler) }) catch @panic("OOM");
         contents.appendSlice(b.fmt(
             \\pub const {0s} = ShaderSource {{
             \\    .name = "{0s}",
@@ -398,11 +398,11 @@ fn makeShadersModule(b: *std.Build, shader_source: *std.Build.Module, shader_imp
             \\        const bytes align(4) = @embedFile("{0s}").*;
             \\        break :blk @ptrCast(&bytes);
             \\    }},
-            \\    .command = &[_][]const u8 {{ "{1s}" }},
+            \\    .args = &[_][]const u8 {{ "{1s}" }},
             \\}};
             \\
             \\
-        , .{ shader_import.name, std.mem.join(b.allocator, "\", \"", std.mem.concat(b.allocator, []const u8, &[_][]const []const u8{ &shader_import.shader.compileCommand(), &[1][]const u8{ shader_import.shader.path }, &stdout_shader_args }) catch @panic("OOM")) catch @panic("OOM") })) catch @panic("OOM");
+        , .{ shader_import.name, std.mem.join(b.allocator, "\", \"", std.mem.concat(b.allocator, []const u8, &[_][]const []const u8{ &shader_import.shader.compileCommand(), &[1][]const u8{ shader_import.shader.path } }) catch @panic("OOM")) catch @panic("OOM") })) catch @panic("OOM");
     }
 
     imports.append(std.Build.Module.Import { .name = "shader_source", .module = shader_source }) catch @panic("OOM");
@@ -416,8 +416,8 @@ fn makeShadersModule(b: *std.Build, shader_source: *std.Build.Module, shader_imp
     });
 }
 
-fn makeHrtsystemShaders(b: *std.Build, shader_source: *std.Build.Module) *std.Build.Module {
-    return makeShadersModule(b, shader_source, &[_]ShaderImport {
+fn makeHrtsystemShaders(b: *std.Build, shader_compiler: *std.Build.Step.Compile, shader_source: *std.Build.Module) *std.Build.Module {
+    return makeShadersModule(b, shader_compiler, shader_source, &[_]ShaderImport {
         ShaderImport { .shader = Shader { .type = .compute, .path = "src/lib/hrtsystem/shaders/render.hlsl" }, .name = "render", },
         ShaderImport { .shader = Shader { .type = .compute, .path = "src/lib/hrtsystem/shaders/background/equirectangular_to_equal_area.hlsl" }, .name = "equirectangular_to_equal_area", },
         ShaderImport { .shader = Shader { .type = .compute, .path = "src/lib/hrtsystem/shaders/background/fold.hlsl" }, .name = "background_fold", },
@@ -439,6 +439,7 @@ fn makeEngineModule(b: *std.Build, options: EngineOptions,
     glfw: *std.Build.Module,
     imgui: *std.Build.Module,
     tracy: *std.Build.Module,
+    zdxc: *std.Build.Module,
 ) *std.Build.Module {
     var imports = std.array_list.Managed(std.Build.Module.Import).init(b.allocator);
     defer imports.deinit();
@@ -470,6 +471,10 @@ fn makeEngineModule(b: *std.Build, options: EngineOptions,
         imports.append(std.Build.Module.Import { .name = "tracy", .module = tracy }) catch @panic("OOM");
     }
 
+    if (options.shader_source_type == .load) {
+        imports.append(std.Build.Module.Import { .name = "zdxc", .module = zdxc }) catch @panic("OOM");
+    }
+
     const module = b.createModule(.{
         .root_source_file = b.path("src/lib/engine.zig"),
         .imports = imports.items,
@@ -477,6 +482,27 @@ fn makeEngineModule(b: *std.Build, options: EngineOptions,
     });
 
     return module;
+}
+
+fn makeZdxcModule(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Module {
+    return b.dependency("zdxc", .{
+        .target = target,
+        .optimize = .ReleaseFast,
+    }).module("zdxc");
+}
+
+fn makeShaderCompiler(b: *std.Build) *std.Build.Step.Compile {
+    return b.addExecutable(.{
+        .name = "compile_shader",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/tools/compile_shader.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseFast,
+            .imports = &.{
+                .{ .name = "zdxc", .module = makeZdxcModule(b, b.graph.host) }, // host target, this is ran during build
+            },
+        }),
+    });
 }
 
 fn makeZgltfModule(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Module {
@@ -794,7 +820,6 @@ const Shader = struct {
     type: ShaderType,
 
     const shader_compile_cmd = [_][]const u8 {
-        "dxc",
         "-HV", "2021",
         "-spirv",
         "-fspv-target-env=vulkan1.3",
@@ -806,30 +831,20 @@ const Shader = struct {
         "-Wno-unneeded-internal-declaration", // false positives since we compile entrypoints independently
         "-Wno-unused-const-variable", // false positives since we compile entrypoints independently
         "-WX", // treat warnings as errors
+        "-Zi", // include debug info
     };
 
     fn compileCommand(self: Shader) [shader_compile_cmd.len + 2][]const u8 {
         return shader_compile_cmd ++ [_][]const u8{ "-T", self.type.dxcProfile() };
     }
 
-    fn compile(self: Shader, b: *std.Build) *std.Build.Module {
-        const input_file_path = b.path(self.path);
-
-        const get_dependendies = std.Build.Step.Run.create(b, b.fmt("get dependencies of {s}", .{ self.path }));
-        get_dependendies.addArgs(&self.compileCommand());
-        get_dependendies.addFileArg(input_file_path);
-        get_dependendies.addArg("-MF");
-        _ = get_dependendies.addDepFileOutputArg(b.fmt("{s}.d", .{ self.path }));
-
-        const compile_shader = std.Build.Step.Run.create(b, b.fmt("compile {s}", .{ self.path }));
-        compile_shader.addArgs(&self.compileCommand());
-        compile_shader.addFileArg(input_file_path);
-        compile_shader.addArg("-Zi"); // include debug info
-        compile_shader.addArg("-Fo"); // output file after this
+    fn compile(self: Shader, b: *std.Build, compiler: *std.Build.Step.Compile) *std.Build.Module {
+        const compile_shader = b.addRunArtifact(compiler);
+        compile_shader.setName(b.fmt("compile {s}", .{ self.path }));
         const spv_file = compile_shader.addOutputFileArg(b.fmt("{s}.spv", .{ self.path }));
-
-        compile_shader.step.dependOn(&get_dependendies.step);
-        compile_shader.dep_output_file = get_dependendies.argv.getLast().output_file;
+        _ = compile_shader.addDepFileOutputArg(b.fmt("{s}.d", .{ self.path }));
+        compile_shader.addArgs(&self.compileCommand());
+        compile_shader.addFileArg(b.path(self.path));
 
         return b.createModule(.{
             .root_source_file = spv_file,

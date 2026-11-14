@@ -2,7 +2,7 @@ const builtin = @import("builtin");
 const std = @import("std");
 const TracyAllocator = @import("./tracy.zig").Allocator;
 
-const use_debug_allocator = builtin.mode == .Debug;
+const use_debug_allocator = builtin.mode == .debug;
 const tracy_enabled = @import("build_options").tracy;
 
 const Self = @This();

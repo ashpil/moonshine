@@ -222,9 +222,10 @@ pub fn setItemDefaultFocus() void {
 pub fn enumCombo(comptime T: type, label: [*:0]const u8, data: *T) bool {
     const before = data.*;
     if (beginCombo(label, @tagName(data.*))) {
-        inline for (@typeInfo(T).@"enum".fields) |field| {
-            const selected = data.* == @as(T, @enumFromInt(field.value));
-            if (selectable(field.name, selected)) data.* = @enumFromInt(field.value);
+        const info = @typeInfo(T).@"enum";
+        inline for (info.field_names, info.field_values) |field_name, field_value| {
+            const selected = data.* == @as(T, @enumFromInt(field_value));
+            if (selectable(field_name, selected)) data.* = @enumFromInt(field_value);
             if (selected) setItemDefaultFocus();
         }
         endCombo();

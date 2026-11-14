@@ -12,6 +12,9 @@ pub fn main() void {
     var failed: u64 = 0;
     const stderr = if (enable_print) std.debug.lockStderr(&.{}) else {};
     for (builtin.test_functions) |test_fn| {
+        std.testing.allocator_instance = .init(std.heap.page_allocator, .{});
+        defer _ = std.testing.allocator_instance.deinit();
+
         if (enable_print and print_all) {
             stderr.terminal().writer.writeAll(test_fn.name) catch {};
             stderr.terminal().writer.writeAll("... ") catch {};

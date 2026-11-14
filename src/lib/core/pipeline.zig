@@ -13,27 +13,26 @@ const descriptor = core.descriptor;
 const ShaderSource = @import("shader_source");
 
 pub fn createShaderModule(vc: *const VulkanContext, shader_source: ShaderSource) !vk.ShaderModule {
+    // TODO: make this use zig hot reload capabilities, to avoid IO/allocation hiding hacks
+    // these are only used for the .load mode
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    var threaded_io = std.Io.Threaded.init_single_threaded;
+    threaded_io.allocator = std.heap.c_allocator;
+
     const code = switch (build_options.shader_source_type) {
         .embed => shader_source.code,
-        .load => @as([]const u32, @ptrCast(@alignCast(blk: {
-            // TODO: make this use zig hot reload capabilities, to avoid IO/allocation hiding hacks
-            var threaded_io = std.Io.Threaded.init_single_threaded;
-            threaded_io.allocator = std.heap.c_allocator;
-            const raw_environ: [*:null]const ?[*:0]const u8 = @ptrCast(std.c.environ);
-            var env_count: usize = 0;
-            while (raw_environ[env_count] != null) env_count += 1;
-            threaded_io.environ.process_environ.block = .{ .slice = raw_environ[0..env_count :null] };
-            threaded_io.environ_initialized = false;
-            const compile_process = try std.process.run(std.heap.c_allocator, threaded_io.io(), .{ .argv = shader_source.command });
-            std.heap.c_allocator.free(compile_process.stderr);
-            if (compile_process.term != .exited or compile_process.term.exited != 0) {
-                std.heap.c_allocator.free(compile_process.stdout);
-                return error.ShaderCompileFail;
-            }
-            break :blk compile_process.stdout;
-        }))),
+        .load => blk: {
+            const result = try @import("zdxc").compile.compile(arena.allocator(), .{
+                .args = shader_source.args,
+                .io = threaded_io.io(),
+                .compat_notes = false,
+            });
+            if (result.diagnostics.len != 0) std.log.err("{s}", .{ result.diagnostics });
+            const object = if (result.status == .ok) result.object orelse return error.ShaderCompileFail else return error.ShaderCompileFail;
+            break :blk std.mem.bytesAsSlice(u32, object);
+        },
     };
-    defer if (build_options.shader_source_type == .load) std.heap.c_allocator.free(@as([]const align(1)u8, @alignCast(std.mem.sliceAsBytes(code))));
     const module = try vc.device.createShaderModule(&.{
         .code_size = code.len * @sizeOf(u32),
         .p_code = code.ptr,
@@ -68,18 +67,18 @@ fn typeToDescriptorType(comptime T: type) vk.DescriptorType {
     };
 }
 
-fn createPushDescriptorBindings(comptime Bindings: type, comptime stage_flags: vk.ShaderStageFlags) [@typeInfo(Bindings).@"struct".fields.len]descriptor.Binding {
-    var bindings: [@typeInfo(Bindings).@"struct".fields.len]descriptor.Binding = undefined;
-    for (@typeInfo(Bindings).@"struct".fields, &bindings) |field, *binding| {
-        const descriptor_type = typeToDescriptorType(switch (@typeInfo(field.type)) {
+fn createPushDescriptorBindings(comptime Bindings: type, comptime stage_flags: vk.ShaderStageFlags) [@typeInfo(Bindings).@"struct".field_types.len]descriptor.Binding {
+    var bindings: [@typeInfo(Bindings).@"struct".field_types.len]descriptor.Binding = undefined;
+    for (@typeInfo(Bindings).@"struct".field_types, &bindings) |field_type, *binding| {
+        const descriptor_type = typeToDescriptorType(switch (@typeInfo(field_type)) {
             .optional => |optional| optional.child,
-            else => field.type,
+            else => field_type,
         });
         binding.* = descriptor.Binding {
             .descriptor_type = descriptor_type,
             .descriptor_count = 1,
             .stage_flags = stage_flags,
-            .binding_flags = if (@typeInfo(field.type) == .optional) .{ .partially_bound = true } else .{},
+            .binding_flags = if (@typeInfo(field_type) == .optional) .{ .partially_bound = true } else .{},
         };
     }
 
@@ -88,13 +87,14 @@ fn createPushDescriptorBindings(comptime Bindings: type, comptime stage_flags: v
 
 // inline so that the temporaries here end up in the parent function
 pub inline fn pushDescriptorDataToWriteDescriptor(BindingsType: type, bindings: BindingsType) []const vk.WriteDescriptorSet {
-    var writes: [@typeInfo(BindingsType).@"struct".fields.len]vk.WriteDescriptorSet = undefined;
-    inline for (@typeInfo(BindingsType).@"struct".fields, &writes, 0..) |binding, *write, i| {
-        const descriptor_type = comptime typeToDescriptorType(switch (@typeInfo(binding.type)) {
+    const info = @typeInfo(BindingsType).@"struct";
+    var writes: [info.field_types.len]vk.WriteDescriptorSet = undefined;
+    inline for (info.field_names, info.field_types, &writes, 0..) |binding_name, binding_type, *write, i| {
+        const descriptor_type = comptime typeToDescriptorType(switch (@typeInfo(binding_type)) {
             .optional => |optional| optional.child,
-            else => binding.type,
+            else => binding_type,
         });
-        const binding_value = if (@typeInfo(binding.type) == .optional) @field(bindings, binding.name).? else @field(bindings, binding.name);
+        const binding_value = if (@typeInfo(binding_type) == .optional) @field(bindings, binding_name).? else @field(bindings, binding_name);
         write.* = switch (descriptor_type) {
             .storage_buffer => vk.WriteDescriptorSet {
                 .dst_set = undefined,
@@ -158,7 +158,7 @@ pub inline fn pushDescriptorDataToWriteDescriptor(BindingsType: type, bindings: 
 
     // remove any writes we may not actually want, e.g.,
     // samplers or zero-size things
-    var pruned_writes_buffer: [@typeInfo(BindingsType).@"struct".fields.len]vk.WriteDescriptorSet = undefined;
+    var pruned_writes_buffer: [info.field_types.len]vk.WriteDescriptorSet = undefined;
     var pruned_writes = std.ArrayList(vk.WriteDescriptorSet).initBuffer(&pruned_writes_buffer);
     for (writes) |write| {
         if (write.descriptor_type == .sampler) continue;
@@ -277,13 +277,13 @@ pub fn Pipeline(comptime options: struct {
             };
 
             if (@sizeOf(SpecConstants) != 0) {
-                const inner_fields = @typeInfo(SpecConstants).@"struct".fields;
-                var map_entries: [inner_fields.len]vk.SpecializationMapEntry = undefined;
-                inline for (&map_entries, inner_fields, 0..) |*map_entry, inner_field, j| {
+                const inner_info = @typeInfo(SpecConstants).@"struct";
+                var map_entries: [inner_info.field_types.len]vk.SpecializationMapEntry = undefined;
+                inline for (&map_entries, inner_info.field_names, inner_info.field_types, 0..) |*map_entry, inner_name, inner_type, j| {
                     map_entry.* = vk.SpecializationMapEntry {
                         .constant_id = j,
-                        .offset = @offsetOf(SpecConstants, inner_field.name),
-                        .size = @sizeOf(inner_field.type),
+                        .offset = @offsetOf(SpecConstants, inner_name),
+                        .size = @sizeOf(inner_type),
                     };
                 }
 

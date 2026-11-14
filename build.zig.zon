@@ -4,8 +4,8 @@
 
     .dependencies = .{
         .vulkan_zig = .{
-            .url = "https://github.com/Snektron/vulkan-zig/archive/aea439f36a17582710416c34eb57c9b2db97a24a.tar.gz",
-            .hash = "vulkan-0.0.0-r7Ytx2eGAwD4eDT80fTY2j7CD0pAUIxo9RXu7QvZph78",
+            .url = "https://github.com/Snektron/vulkan-zig/archive/dbdeb47aea1c5cd343fd3b2c97433555eb251397.tar.gz",
+            .hash = "vulkan-0.0.0-r7Ytx4yGAwDZf0XsT6_L1ol_XUAkyOgOyBqamf8begA0",
         },
         .vulkan_headers = .{
             .url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/33d7f512583b8de44d1b6384aa1cf482f92e53e9.tar.gz",
@@ -39,9 +39,13 @@
             .url = "https://github.com/wolfpld/tracy/archive/refs/tags/v0.13.1.tar.gz",
             .hash = "N-V-__8AAOncKwEm1F9c5LrT7HMNmRMYX8-fAoqpc6YyTu9X",
         },
+        .zdxc = .{
+            .url = "https://github.com/peterino2/zdxc/archive/fa6f6944791659d13911b9d0b5ff4ec2b916acfa.tar.gz",
+            .hash = "zdxc-0.1.1-8cdpThvJMgCK3zc7KvuUAUlpznKbVMFR0HfhAEUYGRZX",
+        },
     },
     .fingerprint = 0xccaef4ce7dcdd508,
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.1",
     .paths = .{
         "",
     },

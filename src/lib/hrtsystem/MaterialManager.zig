@@ -121,19 +121,17 @@ pub const Lambert = extern struct {
 // sometimes I have a little too much fun with metaprogramming
 fn StructFromTaggedUnion(comptime Union: type, comptime InnerFn: fn(type) type) type {
     if (@typeInfo(Union) != .@"union") @compileError(@typeName(Union) ++ " must be a union, but is not");
-    const variants = @typeInfo(Union).@"union".fields;
-    comptime var field_names: [variants.len][]const u8 = undefined;
-    comptime var field_types: [variants.len]type = undefined;
-    comptime var field_attrs: [variants.len]std.builtin.Type.StructField.Attributes = undefined;
-    for (&field_names, &field_types, &field_attrs, variants) |*name, *t, *attr, variant| {
-        const T = InnerFn(variant.type);
-        name.* = variant.name;
+    const info = @typeInfo(Union).@"union";
+    comptime var field_types: [info.field_types.len]type = undefined;
+    comptime var field_attrs: [info.field_types.len]std.builtin.Type.Struct.FieldAttributes = undefined;
+    for (&field_types, &field_attrs, info.field_types) |*t, *attr, variant_type| {
+        const T = InnerFn(variant_type);
         t.* = T;
         attr.* = .{
             .default_value_ptr = &T {},
         };
     }
-    return @Struct(.auto, null, &field_names, &field_types, &field_attrs);
+    return @Struct(.auto, null, info.field_names, &field_types, &field_attrs);
 }
 
 fn VariantBuffer(comptime T: type) type {
@@ -172,17 +170,18 @@ pub fn createEmpty(vc: *const VulkanContext) !Self {
 pub fn upload(self: *Self, vc: *const VulkanContext, allocator: std.mem.Allocator, encoder: *Encoder, parameters: Material.Parameters) !Handle {
     std.debug.assert(self.material_count < max_materials);
 
-    inline for (@typeInfo(PolymorphicBSDF).@"union".fields, 0..) |field, field_idx| {
+    const bsdf_info = @typeInfo(PolymorphicBSDF).@"union";
+    inline for (bsdf_info.field_names, bsdf_info.field_types, 0..) |field_name, field_type, field_idx| {
         if (@as(BSDF, @enumFromInt(field_idx)) == std.meta.activeTag(parameters.bsdf)) {
-            if (@sizeOf(field.type) != 0) {
-                const variant_buffer = &@field(self.variant_buffers, field.name);
+            if (@sizeOf(field_type) != 0) {
+                const variant_buffer = &@field(self.variant_buffers, field_name);
                 if (variant_buffer.buffer.isNull()) {
-                    const buffer_name = try std.fmt.allocPrintSentinel(allocator, "material {s} {s}", .{ parameters.name, field.name }, 0);
+                    const buffer_name = try std.fmt.allocPrintSentinel(allocator, "material {s} {s}", .{ parameters.name, field_name }, 0);
                     defer allocator.free(buffer_name);
-                    variant_buffer.buffer = try core.mem.DeviceBuffer(field.type, .{ .shader_device_address = true, .transfer_dst = true }).create(vc, max_materials, buffer_name);
+                    variant_buffer.buffer = try core.mem.DeviceBuffer(field_type, .{ .shader_device_address = true, .transfer_dst = true }).create(vc, max_materials, buffer_name);
                     variant_buffer.addr = variant_buffer.buffer.getAddress(vc);
                 }
-                variant_buffer.buffer.updateFrom(encoder, variant_buffer.len, &.{ @field(parameters.bsdf, field.name) });
+                variant_buffer.buffer.updateFrom(encoder, variant_buffer.len, &.{ @field(parameters.bsdf, field_name) });
                 variant_buffer.len += 1;
             }
 
@@ -191,7 +190,7 @@ pub fn upload(self: *Self, vc: *const VulkanContext, allocator: std.mem.Allocato
                 .emissive = parameters.emissive,
                 .volume = parameters.volume,
                 .type = std.meta.activeTag(parameters.bsdf),
-                .addr = if (@sizeOf(field.type) != 0) @field(self.variant_buffers, field.name).addr + (@field(self.variant_buffers, field.name).len - 1) * @sizeOf(field.type) else 0,
+                .addr = if (@sizeOf(field_type) != 0) @field(self.variant_buffers, field_name).addr + (@field(self.variant_buffers, field_name).len - 1) * @sizeOf(field_type) else 0,
             };
             if (self.materials.isNull()) self.materials = try core.mem.DeviceBuffer(Material.Device, .{ .storage_buffer = true, .transfer_dst = true }).create(vc, max_materials, "materials");
             self.materials.updateFrom(encoder, self.material_count, &.{ material });
@@ -206,8 +205,8 @@ pub fn destroy(self: *Self, vc: *const VulkanContext, allocator: std.mem.Allocat
     self.textures.destroy(vc, allocator);
     self.materials.destroy(vc);
 
-    inline for (@typeInfo(VariantBuffers).@"struct".fields) |field| {
-        @field(self.variant_buffers, field.name).buffer.destroy(vc);
+    inline for (@typeInfo(VariantBuffers).@"struct".field_names) |field_name| {
+        @field(self.variant_buffers, field_name).buffer.destroy(vc);
     }
 }
 

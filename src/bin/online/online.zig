@@ -368,13 +368,13 @@ fn run(allocator: std.mem.Allocator, io: std.Io, context: VulkanContext, config:
                             scene.camera.sensors.items[active_sensor].clear();
                         }
                     }
-                    inline for (@typeInfo(MaterialManager.BSDF).@"enum".fields, @typeInfo(MaterialManager.PolymorphicBSDF).@"union".fields) |enum_field, union_field| {
-                        const VariantType = union_field.type;
-                        if (VariantType != void and enum_field.value == @intFromEnum(material.type)) {
-                            const variant_idx: u32 = @intCast((material.addr - @field(scene.world.materials.variant_buffers, enum_field.name).addr) / @sizeOf(VariantType));
-                            var material_variant = try sync_copier.copyBufferItem(&context, VariantType, @field(scene.world.materials.variant_buffers, enum_field.name).buffer.handle, variant_idx);
+                    const bsdf_enum_info = @typeInfo(MaterialManager.BSDF).@"enum";
+                    inline for (bsdf_enum_info.field_names, bsdf_enum_info.field_values, @typeInfo(MaterialManager.PolymorphicBSDF).@"union".field_types) |enum_name, enum_value, VariantType| {
+                        if (VariantType != void and enum_value == @intFromEnum(material.type)) {
+                            const variant_idx: u32 = @intCast((material.addr - @field(scene.world.materials.variant_buffers, enum_name).addr) / @sizeOf(VariantType));
+                            var material_variant = try sync_copier.copyBufferItem(&context, VariantType, @field(scene.world.materials.variant_buffers, enum_name).buffer.handle, variant_idx);
                             if (exposeToImguiRecursive(VariantType, &material_variant, @tagName(material.type))) {
-                                const variant_buffer = @field(scene.world.materials.variant_buffers, enum_field.name).buffer;
+                                const variant_buffer = @field(scene.world.materials.variant_buffers, enum_name).buffer;
                                 variant_buffer.updateFrom(frame_encoder, variant_idx, &.{ material_variant });
                                 frame_encoder.barrier(&.{}, &.{ .{
                                     .src_stage_mask = .{ .clear = true }, // cmdUpdateBuffer seems to be clear for some reason
@@ -605,15 +605,16 @@ fn run(allocator: std.mem.Allocator, io: std.Io, context: VulkanContext, config:
 pub fn exposeToImguiRecursive(T: type, value: *T, name: [:0]const u8) bool {
     var changed = false;
     if (imgui.treeNode(name)) {
-        inline for (@typeInfo(T).@"struct".fields) |struct_field| {
-            changed = switch (struct_field.type) {
-                f32 => imgui.dragScalar(f32, struct_field.name.ptr, &@field(value, struct_field.name), 0.01, -std.math.inf(f32), std.math.inf(f32)),
-                u32 => imgui.dragScalar(u32, struct_field.name.ptr, &@field(value, struct_field.name), 1, 0, std.math.maxInt(u32)),
-                else => if (@hasDecl(struct_field.type, "ComponentType")) switch (struct_field.type.ComponentType) {
-                    f32 => imgui.dragMatrix(struct_field.type, struct_field.name.ptr, &@field(value, struct_field.name), 0.01, -std.math.inf(f32), std.math.inf(f32)),
-                    u32 => imgui.dragMatrix(struct_field.type, struct_field.name.ptr, &@field(value, struct_field.name), 1, 0, std.math.maxInt(u32)),
+        const info = @typeInfo(T).@"struct";
+        inline for (info.field_names, info.field_types) |field_name, FieldType| {
+            changed = switch (FieldType) {
+                f32 => imgui.dragScalar(f32, field_name.ptr, &@field(value, field_name), 0.01, -std.math.inf(f32), std.math.inf(f32)),
+                u32 => imgui.dragScalar(u32, field_name.ptr, &@field(value, field_name), 1, 0, std.math.maxInt(u32)),
+                else => if (@hasDecl(FieldType, "ComponentType")) switch (FieldType.ComponentType) {
+                    f32 => imgui.dragMatrix(FieldType, field_name.ptr, &@field(value, field_name), 0.01, -std.math.inf(f32), std.math.inf(f32)),
+                    u32 => imgui.dragMatrix(FieldType, field_name.ptr, &@field(value, field_name), 1, 0, std.math.maxInt(u32)),
                     else => unreachable,
-                } else exposeToImguiRecursive(struct_field.type, &@field(value, struct_field.name), struct_field.name),
+                } else exposeToImguiRecursive(FieldType, &@field(value, field_name), field_name),
             } or changed;
         }
         imgui.treePop();
