@@ -23,9 +23,9 @@ var ray_query_features = vk.PhysicalDeviceRayQueryFeaturesKHR {
 
 pub const vulkan_requirements = VulkanRequirements {
     .device_extensions = &[_][*:0]const u8{
-        vk.extensions.khr_deferred_host_operations.name,
-        vk.extensions.khr_acceleration_structure.name,
-        vk.extensions.khr_ray_query.name,
+        vk.device_extensions.khr_deferred_host_operations.name,
+        vk.device_extensions.khr_acceleration_structure.name,
+        vk.device_extensions.khr_ray_query.name,
     },
     .features = &[_]*vk.BaseOutStructure {
          @ptrCast(&ray_query_features),

@@ -28,7 +28,7 @@ pub fn setDebugName(device: VulkanContext.Device, object: anytype, name: [*:0]co
 
     const handle: u64 = switch (@typeInfo(@TypeOf(object))) {
         .pointer => @intFromPtr(object),
-        .@"enum" => if (object == .null_handle) return else @intFromEnum(object),
+        .@"enum" => if (object == .null) return else @intFromEnum(object),
         else => @compileError(@typeName(@TypeOf(object)) ++ "is not a vulkan handle, but must be"),
     };
 

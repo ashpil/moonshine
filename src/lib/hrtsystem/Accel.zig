@@ -71,7 +71,7 @@ instances_address: vk.DeviceAddress,
 world_to_instance: core.mem.DeviceBuffer(Mat4x3, .{ .storage_buffer = true, .transfer_dst = true }),
 
 // tlas stuff
-tlas_handle: vk.AccelerationStructureKHR = .null_handle,
+tlas_handle: vk.AccelerationStructureKHR = .null,
 tlas_buffer: core.mem.DeviceBuffer(u8, .{ .acceleration_structure_storage_khr = true, .shader_device_address = true }) = .{},
 
 const Self = @This();

@@ -131,7 +131,7 @@ pub inline fn pushDescriptorDataToWriteDescriptor(BindingsType: type, bindings: 
                 .descriptor_count = 1,
                 .descriptor_type = descriptor_type,
                 .p_image_info = (&vk.DescriptorImageInfo {
-                    .sampler = .null_handle,
+                    .sampler = .null,
                     .image_view = binding_value.view,
                     .image_layout = .general,
                 })[0..1],
@@ -145,7 +145,7 @@ pub inline fn pushDescriptorDataToWriteDescriptor(BindingsType: type, bindings: 
                 .descriptor_count = 1,
                 .descriptor_type = descriptor_type,
                 .p_image_info = (&vk.DescriptorImageInfo {
-                    .sampler = .null_handle,
+                    .sampler = .null,
                     .image_view = binding_value.view,
                     .image_layout = .general,
                 })[0..1],
@@ -164,7 +164,7 @@ pub inline fn pushDescriptorDataToWriteDescriptor(BindingsType: type, bindings: 
         if (write.descriptor_type == .sampler) continue;
         if (write.descriptor_count == 0) continue;
         switch (write.descriptor_type) {
-            .storage_buffer => if (write.p_buffer_info[0].buffer == .null_handle) continue,
+            .storage_buffer => if (write.p_buffer_info.?[0].buffer == .null) continue,
             else => {},
         }
         pruned_writes.appendBounded(write) catch unreachable;
@@ -298,12 +298,12 @@ pub fn Pipeline(comptime options: struct {
             const create_info = vk.ComputePipelineCreateInfo {
                 .stage = stage,
                 .layout = self.bindings.layout,
-                .base_pipeline_handle = .null_handle,
+                .base_pipeline_handle = .null,
                 .base_pipeline_index = -1,
             };
 
             const old_handle = self.handle;
-            _ = try vc.device.createComputePipelines(.null_handle, (&create_info)[0..1], null, @as(*[1]vk.Pipeline, (&self.handle)[0..1]));
+            _ = try vc.device.createComputePipelines(.null, (&create_info)[0..1], null, @as(*[1]vk.Pipeline, (&self.handle)[0..1]));
             errdefer vc.device.destroyPipeline(self.handle, null);
             try core.vk_helpers.setDebugName(vc.device, self.handle, options.shader_source.name);
 

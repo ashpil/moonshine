@@ -83,8 +83,8 @@ pub fn Buffer(comptime T: type, comptime memory_properties: vk.MemoryPropertyFla
     const host_visible = memory_properties.contains(.{ .host_visible = true });
 
     return struct {
-        handle: vk.Buffer = .null_handle,
-        memory: vk.DeviceMemory = .null_handle,
+        handle: vk.Buffer = .null,
+        memory: vk.DeviceMemory = .null,
         mapped: if (host_visible) [*]T else void = if (host_visible) undefined else {},
         len: vk.DeviceSize = 0,
 
@@ -110,7 +110,7 @@ pub fn Buffer(comptime T: type, comptime memory_properties: vk.MemoryPropertyFla
         }
 
         pub fn destroy(self: Self, vc: *const VulkanContext) void {
-            if (self.handle != .null_handle) {
+            if (self.handle != .null) {
                 vc.device.destroyBuffer(self.handle, null);
                 vc.device.freeMemory(self.memory, null);
                 if (tracy_enabled) tracy.memory.free(@intFromEnum(self.memory), comptime comptimeHeapName(memory_properties));
@@ -119,7 +119,7 @@ pub fn Buffer(comptime T: type, comptime memory_properties: vk.MemoryPropertyFla
 
         pub const getAddress = if (usage.contains(.{ .shader_device_address = true })) struct {
             pub fn getAddress(self: Self, vc: *const VulkanContext) vk.DeviceAddress {
-                return if (self.handle == .null_handle) 0 else vc.device.getBufferDeviceAddress(&.{
+                return if (self.handle == .null) 0 else vc.device.getBufferDeviceAddress(&.{
                     .buffer = self.handle,
                 });
             }
@@ -162,7 +162,7 @@ pub fn Buffer(comptime T: type, comptime memory_properties: vk.MemoryPropertyFla
         }.hostSlice else struct {};
 
         pub fn isNull(self: Self) bool {
-            return self.handle == .null_handle;
+            return self.handle == .null;
         }
 
         pub fn asBytes(self: Self) Buffer(u8, memory_properties, usage) {
@@ -190,7 +190,7 @@ pub fn DeviceBuffer(comptime T: type, comptime usage: vk.BufferUsageFlags) type 
 
 pub fn BufferSlice(comptime T: type) type {
     return struct {
-        handle: vk.Buffer = .null_handle,
+        handle: vk.Buffer = .null,
         offset: vk.DeviceSize = 0, // in bytes
         len: vk.DeviceSize = 0, // in T
 

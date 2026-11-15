@@ -48,7 +48,7 @@ const vk = @import("vulkan");
 fn createVulkanContext(allocator: std.mem.Allocator, window: Window) !struct { VulkanContext, bool } {
     const base_requirements = comptime hrtsystem.vulkan_requirements.merge(displaysystem.vulkan_requirements);
     const needed_instance_extensions = window.getRequiredInstanceExtensions();
-    const wanted_instance_extensions = [_][*:0]const u8 { vk.extensions.ext_swapchain_colorspace.name };
+    const wanted_instance_extensions = [_][*:0]const u8 { vk.instance_extensions.ext_swapchain_colorspace.name };
     var needed_requirements = base_requirements;
     needed_requirements.instance_extensions = base_requirements.instance_extensions ++ &needed_instance_extensions;
     var wanted_requirements = base_requirements;

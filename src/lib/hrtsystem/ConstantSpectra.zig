@@ -94,7 +94,7 @@ fn createSpectrumImage(vc: *const VulkanContext, encoder: *Encoder, descriptor_s
         .p_image_info = (&vk.DescriptorImageInfo {
             .image_layout = .general,
             .image_view = image.view,
-            .sampler = .null_handle,
+            .sampler = .null,
         })[0..1],
         .p_buffer_info = undefined,
         .p_texel_buffer_view = undefined,

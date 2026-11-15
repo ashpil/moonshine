@@ -125,7 +125,7 @@ pub fn create(vc: *const VulkanContext, format: vk.Format, window: Window, encod
         };
         const dynamic_states = [_]vk.DynamicState{ .viewport, .scissor };
         var pipeline: vk.Pipeline = undefined;
-        _ = try vc.device.createGraphicsPipelines(.null_handle, (&vk.GraphicsPipelineCreateInfo{
+        _ = try vc.device.createGraphicsPipelines(.null, (&vk.GraphicsPipelineCreateInfo{
             .stage_count = shader_stage_create_info.len,
             .p_stages = &shader_stage_create_info,
             .p_vertex_input_state = &vk.PipelineVertexInputStateCreateInfo{
@@ -185,7 +185,7 @@ pub fn create(vc: *const VulkanContext, format: vk.Format, window: Window, encod
                 .alpha_to_one_enable = .false,
             },
             .layout = pipeline_layout,
-            .render_pass = .null_handle,
+            .render_pass = .null,
             .subpass = 0,
             .base_pipeline_index = 0,
             .p_next = &vk.PipelineRenderingCreateInfo{

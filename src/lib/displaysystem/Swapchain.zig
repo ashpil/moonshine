@@ -14,7 +14,7 @@ pub const Image = struct {
     view: vk.ImageView,
 };
 
-handle: vk.SwapchainKHR = .null_handle,
+handle: vk.SwapchainKHR = .null,
 images: []Image = &.{},
 extent: vk.Extent2D = .{
     .width = 0,
@@ -101,7 +101,7 @@ pub fn acquireNextImage(self: *Self, vc: *const VulkanContext, semaphore: vk.Sem
         .swapchain = self.handle,
         .timeout = std.math.maxInt(u64),
         .semaphore = semaphore,
-        .fence = .null_handle,
+        .fence = .null,
         .device_mask = 1,
     });
     return result.image_index;

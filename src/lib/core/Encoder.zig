@@ -88,7 +88,7 @@ pub fn begin(self: Self) !void {
 pub fn submit(self: Self, queue: VulkanContext.Queue, sync: struct {
     wait_semaphore_infos: []const vk.SemaphoreSubmitInfoKHR = &.{},
     signal_semaphore_infos: []const vk.SemaphoreSubmitInfoKHR = &.{},
-    fence: vk.Fence = .null_handle,
+    fence: vk.Fence = .null,
 }) !void {
     try self.buffer.endCommandBuffer();
 

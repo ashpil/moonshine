@@ -106,7 +106,7 @@ pub fn DescriptorLayout(comptime bindings: []const Binding, comptime layout_flag
                     if (write.descriptor_type == .sampler) continue;
                     if (write.descriptor_count == 0) continue;
                     switch (write.descriptor_type) {
-                        .storage_buffer => if (write.p_buffer_info[0].buffer == .null_handle) continue,
+                        .storage_buffer => if (write.p_buffer_info.?[0].buffer == .null) continue,
                         else => {},
                     }
 

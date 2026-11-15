@@ -71,7 +71,7 @@ const Base = struct {
     fn getRequiredExtensions(allocator: std.mem.Allocator, required_extension_names: []const [*:0]const u8) std.mem.Allocator.Error![]const [*:0]const u8 {
         if (validate) {
             const debug_extensions = [_][*:0]const u8{
-                vk.extensions.ext_debug_utils.name,
+                vk.instance_extensions.ext_debug_utils.name,
             };
             return std.mem.concat(allocator, [*:0]const u8, &[_][]const [*:0]const u8{ &debug_extensions, required_extension_names });
         } else {
@@ -421,7 +421,7 @@ const QueueFamilyAcceptable = fn(vk.Instance, vk.PhysicalDevice, u32) bool;
 fn returnsTrue(_: vk.Instance, _: vk.PhysicalDevice, _: u32) bool { return true; }
 
 const core_device_extensions = [_][*:0]const u8{
-    vk.extensions.khr_push_descriptor.name,
+    vk.device_extensions.khr_push_descriptor.name,
 };
 
 pub const VulkanRequirements = struct {
@@ -643,7 +643,7 @@ const PhysicalDevice = struct {
                     defer transient.free(available_extensions);
 
                     const supports_device_fault_extension = for (available_extensions) |extension| {
-                        if (std.mem.orderZ(u8, vk.extensions.ext_device_fault.name, @ptrCast(&extension.extension_name)) == .eq) {
+                        if (std.mem.orderZ(u8, vk.device_extensions.ext_device_fault.name, @ptrCast(&extension.extension_name)) == .eq) {
                             break true;
                         }
                     } else false;
@@ -665,7 +665,7 @@ const PhysicalDevice = struct {
                     } else false;
 
                     const supports_device_address_binding_report_extension = if (validate and supports_device_fault_extension) for (available_extensions) |extension| {
-                        if (std.mem.orderZ(u8, vk.extensions.ext_device_address_binding_report.name, @ptrCast(&extension.extension_name)) == .eq) {
+                        if (std.mem.orderZ(u8, vk.device_extensions.ext_device_address_binding_report.name, @ptrCast(&extension.extension_name)) == .eq) {
                             break true;
                         }
                     } else false else false;
@@ -739,7 +739,7 @@ const PhysicalDevice = struct {
             .device_fault_vendor_binary = if (self.supports_device_fault_extension_vendor_binary) .true else .false,
         };
 
-        const core_extensions = if (self.supports_device_fault_extension) if (self.supports_device_address_binding_report_extension) &(core_device_extensions ++ [_][*:0]const u8{ vk.extensions.ext_device_fault.name, vk.extensions.ext_device_address_binding_report.name }) else &(core_device_extensions ++ [_][*:0]const u8{ vk.extensions.ext_device_fault.name }) else &core_device_extensions;
+        const core_extensions = if (self.supports_device_fault_extension) if (self.supports_device_address_binding_report_extension) &(core_device_extensions ++ [_][*:0]const u8{ vk.device_extensions.ext_device_fault.name, vk.device_extensions.ext_device_address_binding_report.name }) else &(core_device_extensions ++ [_][*:0]const u8{ vk.device_extensions.ext_device_fault.name }) else &core_device_extensions;
         const all_extensions = try std.mem.concat(transient, [*:0]const u8, &[_][]const [*:0]const u8{ core_extensions, extensions });
         defer transient.free(all_extensions);
 
