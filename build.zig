@@ -26,6 +26,7 @@ pub fn build(b: *std.Build) !void {
     });
     const shader_compiler = makeShaderCompiler(b);
     const hrtsystem_shaders = makeHrtsystemShaders(b, shader_compiler, shader_source);
+    const platform_shaders = makePlatformShaders(b, shader_compiler, shader_source);
     const zdxc = makeZdxcModule(b, target);
     const default_engine_options = EngineOptions.fromCli(b);
 
@@ -38,7 +39,7 @@ pub fn build(b: *std.Build) !void {
         engine_options.window = false;
         engine_options.gui = false;
         engine_options.shader_source_type = .embed;
-        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy, zdxc);
+        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, platform_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy, zdxc);
 
         const tests = b.addTest(.{
             .name = "gpu-tests",
@@ -63,7 +64,7 @@ pub fn build(b: *std.Build) !void {
     try compiles.append(blk: {
         var engine_options = default_engine_options;
         engine_options.shader_source_type = .embed;
-        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy, zdxc);
+        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, platform_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy, zdxc);
         engine.resolved_target = target;
         engine.optimize = optimize;
 
@@ -80,7 +81,7 @@ pub fn build(b: *std.Build) !void {
         var engine_options = default_engine_options;
         engine_options.vk_metrics = true;
         engine_options.shader_source_type = .load;
-        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy, zdxc);
+        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, platform_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy, zdxc);
         const exe = b.addExecutable(.{
             .name = "online",
             .use_llvm = true, // seems to be some compiler bug as of 0.15.1 that prevents online from compiling
@@ -108,7 +109,7 @@ pub fn build(b: *std.Build) !void {
         engine_options.window = false;
         engine_options.gui = false;
         engine_options.shader_source_type = .embed;
-        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy, zdxc);
+        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, platform_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy, zdxc);
         const exe = b.addExecutable(.{
             .name = "offline",
             .use_llvm = true, // native seems way slower and doesn't work with tracy
@@ -133,7 +134,7 @@ pub fn build(b: *std.Build) !void {
         engine_options.window = false;
         engine_options.gui = false;
         engine_options.shader_source_type = .load;
-        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy, zdxc);
+        const engine = makeEngineModule(b, engine_options, shader_source, hrtsystem_shaders, platform_shaders, vulkan, zgltf, tinyexr, wuffs, glfw, imgui, tracy, zdxc);
 
         // once https://github.com/ziglang/zig/issues/9698 lands
         // wont need to make own header
@@ -429,9 +430,17 @@ fn makeHrtsystemShaders(b: *std.Build, shader_compiler: *std.Build.Step.Compile,
     });
 }
 
+fn makePlatformShaders(b: *std.Build, shader_compiler: *std.Build.Step.Compile, shader_source: *std.Build.Module) *std.Build.Module {
+    return makeShadersModule(b, shader_compiler, shader_source, &[_]ShaderImport {
+        ShaderImport { .shader = Shader { .type = .vertex, .path = "src/lib/gui/vertex.hlsl" }, .name = "vertex", },
+        ShaderImport { .shader = Shader { .type = .fragment, .path = "src/lib/gui/fragment.hlsl" }, .name = "fragment", },
+    });
+}
+
 fn makeEngineModule(b: *std.Build, options: EngineOptions,
     shader_source: *std.Build.Module,
     hrtsystem_shaders: *std.Build.Module,
+    platform_shaders: *std.Build.Module,
     vulkan: *std.Build.Module,
     zgltf: *std.Build.Module,
     tinyexr: *std.Build.Module,
@@ -461,6 +470,7 @@ fn makeEngineModule(b: *std.Build, options: EngineOptions,
 
     if (options.window) {
         imports.append(std.Build.Module.Import { .name = "glfw", .module = glfw }) catch @panic("OOM");
+        imports.append(std.Build.Module.Import { .name = "platform_shaders", .module = platform_shaders }) catch @panic("OOM");
     }
 
     if (options.gui) {
@@ -807,11 +817,15 @@ const Shader = struct {
     const ShaderType = enum {
         compute,
         ray_tracing,
+        vertex,
+        fragment,
 
         fn dxcProfile(self: ShaderType) []const u8 {
             return switch (self) {
                 .compute => "cs_6_7",
                 .ray_tracing => "lib_6_7",
+                .vertex => "vs_6_7",
+                .fragment => "ps_6_7",
             };
         }
     };
